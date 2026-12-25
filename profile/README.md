@@ -1,29 +1,52 @@
 # EURODOC Telemedizin
 
-**Sovereign clinical AI, built in the open. It runs on the clinic's own hardware, and the physician makes every decision.**
+**Sovereign clinical AI, built in the open. It is designed to run on the clinic's own hardware, and the physician makes every decision.**
 
 > *"If you think you are too small to make a difference, try spending a night with a mosquito."*: African proverb, the motto of [onemosquito.ai](https://onemosquito.ai)
 
-Thirty years ago, our Vienna group achieved two world firsts: augmented reality in a head-mounted display in the operating room, and the first telenavigation surgery, in which stereotactic data was sent live to a remote expert. Today we are building the next instrument on that line: **an open-source, federated clinical decision support system that belongs to the clinicians who use it**. It has open weights, uses the institution's own hardware, never moves primary patient data out of the centre that recorded them, and its modules can be inspected, retrained and switched off by the department that runs them.
+Thirty years ago, our Vienna group achieved two world firsts: augmented reality in a head-mounted display in the operating room, and the first telenavigation surgery, in which stereotactic data was sent live to a remote expert. Today we are building the next instrument on that line: **an open-source, federated clinical decision support system that belongs to the clinicians who use it**. The target design uses open weights on the institution's own hardware and keeps primary patient data in the centre that recorded them. The department that runs the modules can inspect, retrain and switch them off.
 
 We are not trying to build a universal oracle behind someone else's interface. We are building an instrument the clinic owns.
 
 ---
 
-## What sovereign AI means here
+## The clinical decision support system
 
-| Principle | In the architecture |
+The EURODOC clinical decision support system is research software designed so that an AI agent works towards a goal set by a clinician, reads the patient record and curated guidelines through the Model Context Protocol (MCP), and returns a source-linked draft that a named clinician accepts, changes or rejects.
+
+- **MedLibre Chat**, our fork of [LibreChat](https://github.com/danny-avila/LibreChat), is the clinician's interface.
+- **[Hermes Agent](https://hermes-agent.nousresearch.com/docs/user-guide/features/goals)**, open-source software by Nous Research, runs the goal loop. It plans a step, calls a permitted tool, records the result and checks whether the goal is met.
+- **MCP servers** give access to each data source separately: Nextcloud for the patient record, RAGFlow for guidelines and literature, and questionnaires for patient reports. A source can be added, restricted or removed without changing the agent.
+- **VP-Orchestrator**, our in-house core, holds the case state and the audit record in PostgreSQL. Ollama serves local models.
+
+Fixed red-flag rules (airway, bleeding, sepsis) run before the language model and alert the clinician directly. The loop ends when a draft with cited sources is ready for review, when a source or consent is missing, or when the turn limit is reached. The agent does not diagnose, change medication or send messages to patients.
+
+```mermaid
+flowchart TD
+  C[Clinician sets the goal] --> R{Fixed red-flag rules}
+  R -->|red flag| A[Alert to the named clinician]
+  R -->|no red flag| H[Hermes Agent: plan, act, record, check]
+  H <-->|MCP, read only| N[Nextcloud: patient record]
+  H <-->|MCP, read only| G[RAGFlow: guidelines and literature]
+  H <-->|MCP, read only| F[Questionnaires: patient reports]
+  H -->|source or consent missing| A
+  H -->|goal met| D[Draft with cited sources]
+  D --> V[Clinician accepts, changes or rejects]
+  V --> L[Audit record]
+```
+
+**This section describes the target architecture as of December 2026.** Individual components run in a development environment. The complete chain has not been tested, and we claim neither clinical efficacy nor safety.
+
+### What sovereign AI means here
+
+| Principle | Design goal |
 |---|---|
-| **Local first** | Every component can run on one on-premises edge workstation at the treating site (NVIDIA GB10 Grace Blackwell, 128 GB unified memory). Protected health information never leaves the premises. |
+| **Local first** | The target configuration runs on one on-premises edge workstation at the treating site (NVIDIA GB10 Grace Blackwell, 128 GB unified memory). Development configurations can also use cloud-hosted models and external services. |
 | **Open source, open weights** | We build on established open projects (LibreChat, RAGFlow, PrivateGPT, Ollama, Hermes Agent, Nextcloud, PostgreSQL), fork them where clinical use needs changes, and give the changes back. |
-| **Physician in command** | The AI drafts and the named clinician decides. A hard red-flag floor (airway, bleeding, sepsis) skips all automation. |
-| **Verifiable by design** | Every record and audit event is hashed and anchored with OpenTimestamps on the Bitcoin blockchain, so anyone can check that it is intact without trusting us. |
+| **Physician in command** | The AI drafts, and a named clinician decides on every draft. Red-flag rules and clinician approval sit outside the agent's goal loop. |
+| **Verifiable by design** | Selected records are timestamped with OpenTimestamps. A valid timestamp shows that a file existed in this form at a given time. It does not show that the content is correct or complete. |
 | **Federated, between equals** | Each site keeps its own data and its own ethics route. Models travel, patients do not. |
-| **Modular via MCP** | Assisting components plug in, can be swapped or added through the Model Context Protocol without changing the core. The orchestrator, data backbone and timestamping are never optional. |
-
-![POSTOP-CLEFT system architecture: MedLibre Chat command center, VP-Orchestrator on a local edge workstation, MCP-plugged Nextcloud, RAGFlow, Ollama and MedlibreGPT](https://raw.githubusercontent.com/eurodoc-telemedizin/.github/main/profile/assets/postop-cleft-architecture.jpg)
-
-**MedLibre Chat**, our fork of LibreChat, is the physician's command center: one conversational interface to records, tools, agents, patient channels and scheduling. **VP-Orchestrator** is the in-house core. It runs the clinical reasoning loop (session context, case state, green/amber/red triage, trend detection) on a permanent PostgreSQL backbone. Nextcloud holds the record, RAGFlow the evidence, Ollama serves local models and MedlibreGPT holds the knowledge.
+| **Modular via MCP** | Each data source has its own MCP server, so components can be swapped or added without changing the core. |
 
 ---
 
@@ -31,7 +54,7 @@ We are not trying to build a universal oracle behind someone else's interface. W
 
 - **POSTOP, Vienna (implantology).** Since **April 2024**, patients have been sending structured daily smartphone reports for 7 days after surgery. AI reads the healing trajectory against the anamnesis, the operation report and individual risk factors, drafts a reply, and the practice approves it. Onboarding uses a QR code and a PIN, with no app to install.
 - **AIDOC pilot study (EK 1417/2024, Medical University of Vienna).** Early detection of oral malignancies on clinical photographs, with [data statement and materials](https://github.com/eurodoc-telemedizin/aidoc). In a peer-reviewed feasibility study, a **locally hosted LLM matched or exceeded online models**, with no patient data leaving the room ([Oral Oncol Rep 2026](https://doi.org/10.1016/j.oor.2025.100773)).
-- **AIDOCVISION REMOTE (EK Nr. 1381/2026).** A prospective, observer-blinded diagnostic pilot study of AI-assisted early detection of oral cancer, run where patients are first seen. It has **validation lines on thee continents** and a bilateral cooperation with **Walailak University, Thailand** (signed July 2026) for the betel-quid aetiology of Southeast Asia.
+- **AIDOCVISION REMOTE (EK Nr. 1381/2026).** A prospective, observer-blinded diagnostic pilot study of AI-assisted early detection of oral cancer, run where patients are first seen. It has **validation lines on three continents** and a bilateral cooperation with **Walailak University, Thailand** (signed July 2026) for the betel-quid aetiology of Southeast Asia.
 - **Foundation-model transfer with Monash AIM for Health.** In a zero-shot pilot, a dermatology-pretrained vision–language encoder returned a clinically coherent top-three differential for oral squamous cell carcinoma without seeing any oral training data. Next, we will couple that appearance layer with our stereotactic geometry.
 - **POSTOP-CLEFT, Lagos University Teaching Hospital (LUTH), Nigeria.** Caregivers of infants after cleft lip and palate repair send a daily 7-item report and a wound photograph for 14 days. A sequential multi-agent pipeline (vision model, then an assessment against the patient's record and the guidelines) drafts a plain-language reply that goes out by SMS, which still works on 2G networks. The named LUTH clinician decides. The pilot was developed with the LUTH cleft team, is validated in silico on synthetic cases, and was presented at the **28th EACMFS Congress, Athens, 15 September 2026** ([project page](https://postop.onemosquito.ai)).
 
